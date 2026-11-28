@@ -1,0 +1,125 @@
+# hbeat
+
+A tiny floating macOS widget that shows CPU and memory usage, written in Rust.
+
+> **Preview (v0.1.0).** It works on the author's Mac, but it has no automated tests, it is not
+> notarized by Apple, and it has had limited testing. See [Known limits](#known-limits).
+
+<p>
+  <img src="docs/card.png" width="280" alt="hbeat card showing CPU and memory usage">
+  <img src="docs/expanded.png" width="280" alt="hbeat expanded view with cores, load, swap, top processes and RAM map">
+</p>
+<p>
+  <img src="docs/pill.png" width="196" alt="hbeat compact pill">
+  <img src="docs/icon.png" width="52" alt="hbeat round icon">
+</p>
+
+*Screenshots are rendered by the app's drawing code using made-up sample data.*
+
+## What it does
+
+- Floats above other windows and is set to follow you across Spaces and full-screen apps. No Dock icon.
+- **Card:** CPU and memory percentages, 60-second graphs, memory used, the busiest process and swap.
+- **See more:** per-core load, load average, swap, uptime and the top three processes by CPU.
+- **RAM map:** the top four apps by memory, other apps, wired, compressed, cached and free memory.
+- **Pill** and **icon** views for when you want it out of the way.
+- **Colours:** green at low load, amber at medium, red at high.
+- **Sound alerts** when CPU or memory stays very high.
+
+Values refresh every second. The process lists refresh every three seconds.
+
+## Controls
+
+| Action | Result |
+|---|---|
+| Drag | Move the widget |
+| Click the pulse symbol at the top right of the card | Shrink to the icon |
+| Click the icon | Open the card |
+| Double-click the card or pill | Switch between card and pill |
+| Click **See more** / **See less** | Open or close the extra details |
+| Click **RAM map** (in the extra details) | Open or close the RAM map |
+| `m` | Mute or unmute alerts |
+| `t` | Play a test alert |
+| Right-click, `q` or `Esc` | Quit |
+
+Click the widget first so that it receives key presses.
+
+## Alerts
+
+A sound plays after three one-second readings in a row above a threshold.
+
+| Level | CPU | Memory | Repeats at most every |
+|---|---|---|---|
+| Warning | 90% | 92% | 30 seconds |
+| Critical | 97% | 96% | 8 seconds |
+
+To change them, edit the constants at the top of `src/alert.rs` and rebuild.
+
+## Requirements
+
+- macOS. Tested only on macOS 26.3 with an Apple M1.
+- The downloadable build is for Apple Silicon only.
+- To build from source: a Rust toolchain (tested with Rust 1.92).
+
+## Install
+
+### Download
+
+1. Download `hbeat.dmg` from the [Releases page](https://github.com/jasveerraj/hbeat/releases).
+2. Open it and drag **hbeat** into **Applications**.
+3. Open hbeat. macOS will block it, because the app is not notarized by Apple.
+4. If you trust the app, go to **System Settings → Privacy & Security**, scroll down, and click
+   **Open Anyway** next to the message about hbeat.
+
+If macOS says the app is damaged, you can remove the download flag in Terminal. Only do this for a
+file you downloaded from this repository's Releases page.
+
+```sh
+xattr -dr com.apple.quarantine /Applications/hbeat.app
+```
+
+hbeat appears near the top right of your main screen.
+
+### Build from source
+
+```sh
+git clone https://github.com/jasveerraj/hbeat.git
+cd hbeat
+cargo run --release
+```
+
+To make the app and disk image in `dist/` (this deletes and recreates that folder):
+
+```sh
+./scripts/bundle.sh
+```
+
+The script also needs `python3`.
+
+## Resource use
+
+Measured once for v0.1.0 on an Apple M1, in card view over 60 seconds: about **29 MB** memory
+footprint and **1.4%** of one CPU core. The program file is under 1 MB and the disk image is
+about 1.1 MB. Your numbers will differ.
+
+## Safety and privacy
+
+- hbeat reads CPU and memory statistics and process names from your Mac.
+- Its own code makes no network connections and writes no files.
+- It does not stop processes or change system settings.
+- To play alerts it runs the macOS `afplay` command with a built-in system sound.
+
+## Known limits
+
+- No automated tests.
+- Ad-hoc signed and not notarized.
+- Intel Macs and older macOS versions are untested.
+- The memory percentage may not match Activity Monitor.
+- Per-app sizes in the RAM map are estimates, scaled to fit total app memory.
+- The fully expanded view is 742 points tall and may not fit on a small screen.
+- Position, view and mute setting are not remembered after quitting.
+- No settings screen and no built-in start-at-login option.
+
+## Licence
+
+[MIT](LICENSE). Third-party code is listed in [THIRD-PARTY.md](THIRD-PARTY.md).

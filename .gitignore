@@ -1,0 +1,11 @@
+# Build outputs
+/target
+/dist
+
+# macOS clutter
+.DS_Store
+
+# Upstream leftovers in the vendored softbuffer copy (not needed to build)
+/vendor/softbuffer/.github/
+/vendor/softbuffer/.cargo/
+/vendor/softbuffer/.cargo-ok

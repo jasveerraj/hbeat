@@ -1,0 +1,321 @@
+//! hbeat — an ultra-light floating CPU / RAM widget for macOS.
+//!
+//! Design goals: tiny memory footprint, ~0% CPU. Software rendering (tiny-skia),
+//! one redraw per second (plus a short slide animation on expand), no GPU context, no webview.
+
+mod alert;
+mod gfx;
+mod stats;
+
+use std::num::NonZeroU32;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use winit::application::ApplicationHandler;
+use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition};
+use winit::event::{ElementState, MouseButton, StartCause, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{Key, NamedKey};
+use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS, WindowAttributesExtMacOS};
+use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use winit::window::{Window, WindowId, WindowLevel};
+
+use gfx::Renderer;
+use alert::Alerter;
+use stats::Sampler;
+
+const TICK: Duration = Duration::from_millis(1000);
+const FULL: (f64, f64) = (280.0, 234.0);
+const ICON: (f64, f64) = (52.0, 52.0);
+const EXPANDED: (f64, f64) = (280.0, 540.0);
+const RAM_OPEN: (f64, f64) = (280.0, 742.0);
+/// Logical y-range of the "RAM map" toggle row (inside the expanded area).
+const RAM_Y: (f64, f64) = (500.0, 530.0);
+/// Logical y-range of the "See more" toggle row.
+const TOGGLE_Y: (f64, f64) = (204.0, 234.0);
+const COMPACT: (f64, f64) = (196.0, 44.0);
+
+struct App {
+    window: Option<Rc<Window>>,
+    surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
+    ctx: Option<softbuffer::Context<Rc<Window>>>,
+    sampler: Sampler,
+    alerter: Alerter,
+    renderer: Renderer,
+    compact: bool,
+    expanded: bool,
+    icon: bool,
+    ram_open: bool,
+    cur: (f64, f64),
+    target_h: f64,
+    animating: bool,
+    next_anim: Instant,
+    cursor_x: f64,
+    cursor_y: f64,
+    cursor_p: PhysicalPosition<f64>,
+    press: Option<(PhysicalPosition<f64>, bool)>,
+    last_click: Option<Instant>,
+    next_tick: Instant,
+}
+
+impl App {
+    fn new() -> Self {
+        Self {
+            window: None,
+            surface: None,
+            ctx: None,
+            sampler: Sampler::new(),
+            alerter: Alerter::new(),
+            renderer: Renderer::new(),
+            compact: false,
+            expanded: false,
+            icon: false,
+            ram_open: false,
+            cur: FULL,
+            target_h: FULL.1,
+            animating: false,
+            next_anim: Instant::now(),
+            cursor_x: 0.0,
+            cursor_y: 0.0,
+            cursor_p: PhysicalPosition::new(0.0, 0.0),
+            press: None,
+            last_click: None,
+            next_tick: Instant::now() + TICK,
+        }
+    }
+
+    fn size(&self) -> (f64, f64) {
+        if self.icon { ICON } else if self.compact { COMPACT } else if self.expanded { if self.ram_open { RAM_OPEN } else { EXPANDED } } else { FULL }
+    }
+
+    /// Resize for the current mode. Height changes at constant width slide smoothly.
+    fn apply_size(&mut self) {
+        let (w, h) = self.size();
+        if (w - self.cur.0).abs() < 0.5 && !self.icon && !self.compact {
+            self.target_h = h;
+            self.animating = true;
+            self.next_anim = Instant::now();
+        } else {
+            self.cur = (w, h);
+            self.animating = false;
+            if let Some(win) = self.window.clone() {
+                let _ = win.request_inner_size(LogicalSize::new(w, h));
+                win.request_redraw();
+            }
+        }
+    }
+
+    fn step_anim(&mut self) {
+        let diff = self.target_h - self.cur.1;
+        if diff.abs() < 1.5 {
+            self.cur.1 = self.target_h;
+            self.animating = false;
+        } else {
+            self.cur.1 += diff * 0.32; // ease-out
+        }
+        if let Some(win) = self.window.clone() {
+            let _ = win.request_inner_size(LogicalSize::new(self.cur.0, self.cur.1.round()));
+            win.request_redraw();
+        }
+    }
+
+    fn draw(&mut self) {
+        let (Some(win), Some(surface)) = (&self.window, &mut self.surface) else { return };
+        let phys = win.inner_size();
+        let (Some(w), Some(h)) = (NonZeroU32::new(phys.width), NonZeroU32::new(phys.height)) else { return };
+        if surface.resize(w, h).is_err() {
+            return;
+        }
+        let Ok(mut buf) = surface.buffer_mut() else { return };
+        let scale = win.scale_factor() as f32;
+        self.renderer.render(&self.sampler, phys.width, phys.height, scale, self.compact, self.expanded, self.icon, self.ram_open, self.animating, &mut buf);
+        let _ = buf.present();
+    }
+}
+
+/// Make the panel float above full-screen apps and follow the user across Spaces.
+fn pin_everywhere(win: &Window) {
+    use objc2::runtime::AnyObject;
+    use objc2::msg_send;
+    let Ok(handle) = win.window_handle() else { return };
+    let RawWindowHandle::AppKit(h) = handle.as_raw() else { return };
+    unsafe {
+        let view = h.ns_view.as_ptr() as *mut AnyObject;
+        let nswin: *mut AnyObject = msg_send![view, window];
+        if nswin.is_null() {
+            return;
+        }
+        // CanJoinAllSpaces | Stationary | IgnoresCycle | FullScreenAuxiliary
+        let behavior: usize = (1 << 0) | (1 << 4) | (1 << 6) | (1 << 8);
+        let _: () = msg_send![nswin, setCollectionBehavior: behavior];
+        let level: isize = 25; // NSStatusWindowLevel
+        let _: () = msg_send![nswin, setLevel: level];
+        let _: () = msg_send![nswin, setMovableByWindowBackground: true];
+        // Fully clear window so only the rounded card is visible (no rectangular frame/shadow).
+        let _: () = msg_send![nswin, setOpaque: false];
+        let _: () = msg_send![nswin, setHasShadow: false];
+        let clear: *mut AnyObject = msg_send![objc2::class!(NSColor), clearColor];
+        let _: () = msg_send![nswin, setBackgroundColor: clear];
+    }
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let (w, h) = self.size();
+        let attrs = Window::default_attributes()
+            .with_title("hbeat")
+            .with_inner_size(LogicalSize::new(w, h))
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_resizable(false)
+            .with_has_shadow(false)
+            .with_window_level(WindowLevel::AlwaysOnTop);
+        let Ok(win) = el.create_window(attrs) else { return el.exit() };
+        let win = Rc::new(win);
+
+        // Top-right corner of the primary monitor, below the menu bar.
+        if let Some(m) = el.primary_monitor() {
+            let sf = m.scale_factor();
+            let ms = m.size().to_logical::<f64>(sf);
+            let mp = m.position().to_logical::<f64>(sf);
+            win.set_outer_position(LogicalPosition::new(mp.x + ms.width - w - 20.0, mp.y + 44.0));
+        }
+        pin_everywhere(&win);
+
+        let ctx = softbuffer::Context::new(win.clone()).expect("softbuffer context");
+        let surface = softbuffer::Surface::new(&ctx, win.clone()).expect("softbuffer surface");
+        self.ctx = Some(ctx);
+        self.surface = Some(surface);
+        self.window = Some(win);
+        self.sampler.sample();
+        self.draw();
+        el.set_control_flow(ControlFlow::WaitUntil(self.next_tick));
+    }
+
+    fn new_events(&mut self, _el: &ActiveEventLoop, _cause: StartCause) {
+        let now = Instant::now();
+        if self.animating && now >= self.next_anim {
+            self.step_anim();
+            self.next_anim = now + Duration::from_millis(16);
+        }
+        if now >= self.next_tick {
+            self.sampler.sample();
+            self.alerter.check(self.sampler.cpu, self.sampler.mem_pct);
+            self.sampler.muted = self.alerter.muted;
+            if let Some(w) = &self.window {
+                w.request_redraw();
+            }
+            self.next_tick = now + TICK;
+        }
+    }
+
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        let wake = if self.animating { self.next_anim.min(self.next_tick) } else { self.next_tick };
+        el.set_control_flow(ControlFlow::WaitUntil(wake));
+    }
+
+    fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, ev: WindowEvent) {
+        match ev {
+            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::RedrawRequested => self.draw(),
+            WindowEvent::KeyboardInput { event, .. }
+                if event.state == ElementState::Pressed
+                    && matches!(&event.logical_key, Key::Character(c) if c.as_str() == "m") =>
+            {
+                self.alerter.muted = !self.alerter.muted;
+                self.sampler.muted = self.alerter.muted;
+                if let Some(w) = &self.window { w.request_redraw(); }
+            }
+            WindowEvent::KeyboardInput { event, .. }
+                if event.state == ElementState::Pressed
+                    && matches!(&event.logical_key, Key::Character(c) if c.as_str() == "t") =>
+            {
+                self.alerter.test();
+            }
+            WindowEvent::KeyboardInput { event, .. }
+                if event.state == ElementState::Pressed
+                    && matches!(&event.logical_key, Key::Named(NamedKey::Escape))
+                    || matches!(&event.logical_key, Key::Character(c) if c.as_str() == "q") =>
+            {
+                el.exit()
+            }
+            WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => match button {
+                MouseButton::Right => el.exit(),
+                MouseButton::Left if self.icon => {
+                    self.press = Some((self.cursor_p, false));
+                }
+                MouseButton::Left
+                    if !self.compact && self.cursor_y < 44.0 && self.cursor_y > 10.0 && self.cursor_x > 234.0 =>
+                {
+                    self.icon = true;
+                    self.apply_size();
+                }
+                MouseButton::Left if !self.compact && (TOGGLE_Y.0..TOGGLE_Y.1).contains(&self.cursor_y) => {
+                    self.expanded = !self.expanded;
+                    self.apply_size();
+                }
+                MouseButton::Left if !self.compact && self.expanded && (RAM_Y.0..RAM_Y.1).contains(&self.cursor_y) => {
+                    self.ram_open = !self.ram_open;
+                    self.apply_size();
+                }
+                MouseButton::Left => {
+                    let now = Instant::now();
+                    let dbl = self.last_click.is_some_and(|t| now.duration_since(t) < Duration::from_millis(350));
+                    self.last_click = Some(now);
+                    if let Some(win) = self.window.clone() {
+                        if dbl {
+                            self.compact = !self.compact;
+                            self.apply_size();
+                            let _ = &win;
+                        } else {
+                            let _ = win.drag_window();
+                        }
+                    }
+                }
+                _ => {}
+            },
+            WindowEvent::CursorMoved { position, .. } => {
+                let sf = self.window.as_ref().map_or(1.0, |w| w.scale_factor());
+                self.cursor_x = position.x / sf;
+                self.cursor_y = position.y / sf;
+                // Manual drag in icon mode so a tap can be told apart from a drag.
+                if let (true, Some((start, moved)), Some(win)) = (self.icon, self.press.as_mut(), self.window.clone()) {
+                    let (dx, dy) = (position.x - start.x, position.y - start.y);
+                    if dx.abs() + dy.abs() > 4.0 {
+                        *moved = true;
+                    }
+                    if *moved {
+                        if let Ok(o) = win.outer_position() {
+                            win.set_outer_position(PhysicalPosition::new(o.x as f64 + dx, o.y as f64 + dy));
+                        }
+                    }
+                } else {
+                    self.cursor_p = position;
+                }
+            }
+            WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => {
+                if let Some((_, moved)) = self.press.take() {
+                    if self.icon && !moved {
+                        self.icon = false;
+                        self.apply_size();
+                    }
+                }
+            }
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => self.draw(),
+            _ => {}
+        }
+    }
+}
+
+fn main() {
+    let mut b = EventLoop::builder();
+    // Menu-bar-less agent app: no Dock icon, no app switcher entry.
+    b.with_activation_policy(ActivationPolicy::Accessory);
+    let el = b.build().expect("event loop");
+    el.set_control_flow(ControlFlow::Wait);
+    let mut app = App::new();
+    el.run_app(&mut app).expect("run");
+}
