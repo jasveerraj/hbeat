@@ -111,7 +111,7 @@ about 1.1 MB. Your numbers will differ.
 
 ## Known limits
 
-- No automated tests.
+- Automated tests cover the colour levels, alert thresholds, text shortening, history and a drawing check. Window handling, clicks and key presses are not tested.
 - Ad-hoc signed and not notarized.
 - Intel Macs and older macOS versions are untested.
 - The memory percentage may not match Activity Monitor.

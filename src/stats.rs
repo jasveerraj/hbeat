@@ -186,3 +186,19 @@ fn push(q: &mut VecDeque<f32>, v: f32) {
     }
     q.push_back(v);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn history_keeps_only_the_newest_samples() {
+        let mut q = VecDeque::new();
+        for i in 0..(HISTORY as u32 + 25) {
+            push(&mut q, i as f32);
+        }
+        assert_eq!(q.len(), HISTORY);
+        assert_eq!(q.front().copied(), Some(25.0));
+        assert_eq!(q.back().copied(), Some(HISTORY as f32 + 24.0));
+    }
+}

@@ -237,8 +237,8 @@ impl ApplicationHandler for App {
             }
             WindowEvent::KeyboardInput { event, .. }
                 if event.state == ElementState::Pressed
-                    && matches!(&event.logical_key, Key::Named(NamedKey::Escape))
-                    || matches!(&event.logical_key, Key::Character(c) if c.as_str() == "q") =>
+                    && (matches!(&event.logical_key, Key::Named(NamedKey::Escape))
+                        || matches!(&event.logical_key, Key::Character(c) if c.as_str() == "q")) =>
             {
                 el.exit()
             }

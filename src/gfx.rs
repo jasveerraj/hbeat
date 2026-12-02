@@ -601,3 +601,72 @@ fn load_fonts() -> (Option<Font>, Option<Font>) {
     let bold = load(1).or_else(|| load(0));
     (regular, bold)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn level_colours_follow_the_bands() {
+        for p in [0.0, 20.0, 39.9] { assert_eq!(level_color(p), GREEN, "{p}"); }
+        for p in [55.0, 65.0, 74.9] { assert_eq!(level_color(p), AMBER, "{p}"); }
+        for p in [88.0, 95.0, 100.0] { assert_eq!(level_color(p), RED, "{p}"); }
+    }
+
+    #[test]
+    fn level_colours_blend_between_bands() {
+        let mid = level_color(47.5);
+        assert!(mid.0 > GREEN.0 && mid.0 < AMBER.0, "red channel should sit between green and amber");
+        assert!(mid != GREEN && mid != AMBER);
+        let mid = level_color(81.5);
+        assert!(mid.1 < AMBER.1 && mid.1 > RED.1, "green channel should sit between amber and red");
+    }
+
+    #[test]
+    fn status_label_thresholds() {
+        assert_eq!(level_label(0.0), "Normal");
+        assert_eq!(level_label(49.9), "Normal");
+        assert_eq!(level_label(50.0), "Busy");
+        assert_eq!(level_label(79.9), "Busy");
+        assert_eq!(level_label(80.0), "Critical");
+    }
+
+    #[test]
+    fn truncate_shortens_with_an_ellipsis() {
+        assert_eq!(truncate("short", 10), "short");
+        assert_eq!(truncate("exactly10!", 10), "exactly10!");
+        assert_eq!(truncate("a very long process name", 10), "a very lo\u{2026}");
+        assert_eq!(truncate("a very long process name", 10).chars().count(), 10);
+    }
+
+    #[test]
+    fn truncate_handles_multibyte_text() {
+        let t = truncate("h\u{e9}llo w\u{f6}rld \u{1f600}\u{1f600}", 8);
+        assert_eq!(t.chars().count(), 8);
+        assert!(t.ends_with('\u{2026}'));
+    }
+
+    /// Draws every view and checks the corners stay transparent while the card body is opaque-ish.
+    #[test]
+    fn every_view_draws_a_rounded_transparent_card() {
+        let mut st = Sampler::new();
+        st.sample();
+        let mut r = Renderer::new();
+        // (width, height, compact, expanded, icon, ram_open)
+        for (w, h, compact, expanded, icon, ram) in [
+            (280u32, 234u32, false, false, false, false),
+            (280, 742, false, true, false, true),
+            (196, 44, true, false, false, false),
+            (52, 52, false, false, true, false),
+        ] {
+            let mut buf = vec![0xDEAD_BEEFu32; (w * h) as usize];
+            r.render(&st, w, h, 1.0, compact, expanded, icon, ram, false, &mut buf);
+            let alpha = |x: u32, y: u32| buf[(y * w + x) as usize] >> 24;
+            assert_eq!(alpha(0, 0), 0, "top-left corner should be transparent ({w}x{h})");
+            assert_eq!(alpha(w - 1, h - 1), 0, "bottom-right corner should be transparent ({w}x{h})");
+            if !icon {
+                assert!(alpha(w / 2, h / 2) > 100, "card body should be drawn ({w}x{h})");
+            }
+        }
+    }
+}
