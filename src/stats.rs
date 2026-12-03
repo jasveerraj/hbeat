@@ -66,6 +66,15 @@ fn read_vm(total: u64) -> VmMap {
     VmMap { total, app, wired, compressed, cached, free }
 }
 
+/// Memory in use, as Activity Monitor counts it: app + wired + compressed.
+/// Falls back to `fallback` if the breakdown could not be read.
+fn used_bytes(vm: &VmMap, fallback: u64) -> u64 {
+    match vm.app + vm.wired + vm.compressed {
+        0 => fallback,
+        used => used.min(vm.total),
+    }
+}
+
 pub struct Sampler {
     sys: System,
     pub cpu: f32,
@@ -125,14 +134,14 @@ impl Sampler {
 
         self.cpu = self.sys.global_cpu_usage().clamp(0.0, 100.0);
         let total = self.sys.total_memory() as f64;
-        let used = self.sys.used_memory() as f64;
+        self.vm = read_vm(self.sys.total_memory());
+        let used = used_bytes(&self.vm, self.sys.used_memory()) as f64;
         const GB: f64 = 1024.0 * 1024.0 * 1024.0;
         self.mem_total_gb = (total / GB) as f32;
         self.mem_used_gb = (used / GB) as f32;
         self.mem_pct = if total > 0.0 { (used / total * 100.0) as f32 } else { 0.0 };
         self.swap_used_gb = (self.sys.used_swap() as f64 / GB) as f32;
 
-        self.vm = read_vm(self.sys.total_memory());
         self.per_core.clear();
         self.per_core.extend(self.sys.cpus().iter().map(|c| c.cpu_usage().clamp(0.0, 100.0)));
         let l = System::load_average();
@@ -190,6 +199,38 @@ fn push(q: &mut VecDeque<f32>, v: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn map(app: u64, wired: u64, compressed: u64, cached: u64) -> VmMap {
+        VmMap { total: 100, app, wired, compressed, cached, free: 0 }
+    }
+
+    #[test]
+    fn used_memory_is_app_plus_wired_plus_compressed() {
+        assert_eq!(used_bytes(&map(30, 20, 10, 35), 99), 60); // cached files are not "used"
+    }
+
+    #[test]
+    fn used_memory_never_exceeds_total() {
+        assert_eq!(used_bytes(&map(70, 40, 20, 0), 0), 100);
+    }
+
+    #[test]
+    fn used_memory_falls_back_when_the_breakdown_is_missing() {
+        assert_eq!(used_bytes(&map(0, 0, 0, 0), 42), 42);
+    }
+
+    /// Reads this Mac's real memory statistics, and checks the headline number matches the RAM map.
+    #[test]
+    fn live_reading_agrees_with_the_ram_map() {
+        let mut s = Sampler::new();
+        s.sample();
+        let vm = s.vm;
+        assert!(vm.app > 0 && vm.wired > 0 && vm.total > 0);
+        let parts = (vm.app + vm.wired + vm.compressed).min(vm.total);
+        let expected = parts as f64 / vm.total as f64 * 100.0;
+        assert!((s.mem_pct as f64 - expected).abs() < 0.01, "{} vs {expected}", s.mem_pct);
+        println!("pct={:.1} app={} wired={} compressed={}", s.mem_pct, vm.app >> 20, vm.wired >> 20, vm.compressed >> 20);
+    }
 
     #[test]
     fn history_keeps_only_the_newest_samples() {

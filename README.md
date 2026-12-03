@@ -114,7 +114,7 @@ about 1.1 MB. Your numbers will differ.
 - Automated tests cover the colour levels, alert thresholds, text shortening, history and a drawing check. Window handling, clicks and key presses are not tested.
 - Ad-hoc signed and not notarized.
 - Intel Macs and older macOS versions are untested.
-- The memory percentage may not match Activity Monitor.
+- Memory used is counted as app + wired + compressed, the categories Activity Monitor uses. Small differences are possible.
 - Per-app sizes in the RAM map are estimates, scaled to fit total app memory.
 - The fully expanded view is 742 points tall and may not fit on a small screen.
 - Position, view and mute setting are not remembered after quitting.
