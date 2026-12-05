@@ -5,6 +5,7 @@
 
 mod alert;
 mod gfx;
+mod settings;
 mod stats;
 
 use std::num::NonZeroU32;
@@ -22,6 +23,7 @@ use winit::window::{Window, WindowId, WindowLevel};
 
 use gfx::Renderer;
 use alert::Alerter;
+use settings::{Rect, Settings};
 use stats::Sampler;
 
 const TICK: Duration = Duration::from_millis(1000);
@@ -56,11 +58,17 @@ struct App {
     press: Option<(PhysicalPosition<f64>, bool)>,
     last_click: Option<Instant>,
     next_tick: Instant,
+    /// What is currently on disk, and whether the window has moved since.
+    saved: Settings,
+    moved: bool,
 }
 
 impl App {
     fn new() -> Self {
-        Self {
+        let saved = settings::default_path().map(|p| Settings::load(&p)).unwrap_or_default();
+        let mut app = Self {
+            saved,
+            moved: false,
             window: None,
             surface: None,
             ctx: None,
@@ -81,6 +89,22 @@ impl App {
             press: None,
             last_click: None,
             next_tick: Instant::now() + TICK,
+        };
+        app.alerter.muted = saved.muted;
+        app.sampler.muted = saved.muted;
+        app
+    }
+
+    /// Remember position and mute. Writes only when something changed; failures are ignored.
+    fn save_settings(&mut self) {
+        let (Some(win), Some(path)) = (&self.window, settings::default_path()) else { return };
+        let pos = win.outer_position().ok().map(|p| {
+            let l = p.to_logical::<f64>(win.scale_factor());
+            (l.x, l.y)
+        });
+        let now = Settings { pos: pos.or(self.saved.pos), muted: self.alerter.muted };
+        if now != self.saved && now.save(&path).is_ok() {
+            self.saved = now;
         }
     }
 
@@ -176,8 +200,19 @@ impl ApplicationHandler for App {
         let Ok(win) = el.create_window(attrs) else { return el.exit() };
         let win = Rc::new(win);
 
-        // Top-right corner of the primary monitor, below the menu bar.
-        if let Some(m) = el.primary_monitor() {
+        // Last position if that screen is still there; otherwise the top-right corner of the
+        // primary monitor, below the menu bar.
+        let screens: Vec<Rect> = el
+            .available_monitors()
+            .map(|m| {
+                let sf = m.scale_factor();
+                let (p, s) = (m.position().to_logical::<f64>(sf), m.size().to_logical::<f64>(sf));
+                Rect { x: p.x, y: p.y, w: s.width, h: s.height }
+            })
+            .collect();
+        if let Some((x, y)) = self.saved.pos.and_then(|p| settings::restore_position(p, (w, h), &screens)) {
+            win.set_outer_position(LogicalPosition::new(x, y));
+        } else if let Some(m) = el.primary_monitor() {
             let sf = m.scale_factor();
             let ms = m.size().to_logical::<f64>(sf);
             let mp = m.position().to_logical::<f64>(sf);
@@ -202,6 +237,10 @@ impl ApplicationHandler for App {
             self.next_anim = now + Duration::from_millis(16);
         }
         if now >= self.next_tick {
+            // At most one write per second, even while the window is being dragged.
+            if std::mem::take(&mut self.moved) {
+                self.save_settings();
+            }
             self.sampler.sample();
             self.alerter.check(self.sampler.cpu, self.sampler.mem_pct);
             self.sampler.muted = self.alerter.muted;
@@ -217,9 +256,14 @@ impl ApplicationHandler for App {
         el.set_control_flow(ControlFlow::WaitUntil(wake));
     }
 
+    fn exiting(&mut self, _el: &ActiveEventLoop) {
+        self.save_settings();
+    }
+
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, ev: WindowEvent) {
         match ev {
             WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::Moved(_) => self.moved = true,
             WindowEvent::RedrawRequested => self.draw(),
             WindowEvent::KeyboardInput { event, .. }
                 if event.state == ElementState::Pressed
@@ -228,6 +272,7 @@ impl ApplicationHandler for App {
                 self.alerter.muted = !self.alerter.muted;
                 self.sampler.muted = self.alerter.muted;
                 if let Some(w) = &self.window { w.request_redraw(); }
+                self.save_settings();
             }
             WindowEvent::KeyboardInput { event, .. }
                 if event.state == ElementState::Pressed

@@ -1,0 +1,127 @@
+//! The few things remembered between launches: window position and mute.
+//! Stored as plain `key=value` lines in ~/Library/Application Support/hbeat/settings.txt.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Settings {
+    /// Top-left corner of the window, in logical (point) screen coordinates.
+    pub pos: Option<(f64, f64)>,
+    pub muted: bool,
+}
+
+/// A screen rectangle in logical coordinates.
+#[derive(Debug, Clone, Copy)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+pub fn default_path() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    Some(PathBuf::from(home).join("Library/Application Support/hbeat/settings.txt"))
+}
+
+impl Settings {
+    /// Unknown or damaged lines are ignored, so a bad file never stops the app.
+    pub fn parse(text: &str) -> Self {
+        let (mut x, mut y, mut muted) = (None, None, false);
+        for line in text.lines() {
+            let Some((key, value)) = line.split_once('=') else { continue };
+            let number = || value.trim().parse::<f64>().ok().filter(|n| n.is_finite());
+            match key.trim() {
+                "x" => x = number(),
+                "y" => y = number(),
+                "muted" => muted = value.trim() == "true",
+                _ => {}
+            }
+        }
+        Self { pos: x.zip(y), muted }
+    }
+
+    pub fn to_text(self) -> String {
+        let mut out = format!("muted={}\n", self.muted);
+        if let Some((x, y)) = self.pos {
+            out += &format!("x={x}\ny={y}\n");
+        }
+        out
+    }
+
+    pub fn load(path: &Path) -> Self {
+        fs::read_to_string(path).map(|t| Self::parse(&t)).unwrap_or_default()
+    }
+
+    /// Write via a temporary file so a crash cannot leave a half-written one.
+    pub fn save(self, path: &Path) -> io::Result<()> {
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let tmp = path.with_extension("tmp");
+        fs::write(&tmp, self.to_text())?;
+        fs::rename(tmp, path)
+    }
+}
+
+/// Where to put a window of `size` that was last at `pos`.
+/// Returns `None` if that point is on no current screen (for example, a monitor was unplugged);
+/// otherwise the position, nudged so the whole window stays on that screen.
+pub fn restore_position(pos: (f64, f64), size: (f64, f64), screens: &[Rect]) -> Option<(f64, f64)> {
+    let (x, y) = pos;
+    let s = screens.iter().find(|s| x >= s.x && x < s.x + s.w && y >= s.y && y < s.y + s.h)?;
+    let clamp = |v: f64, lo: f64, hi: f64| v.min(hi).max(lo);
+    Some((clamp(x, s.x, s.x + s.w - size.0), clamp(y, s.y, s.y + s.h - size.1)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MAIN: Rect = Rect { x: 0.0, y: 0.0, w: 1440.0, h: 900.0 };
+    const LEFT: Rect = Rect { x: -1920.0, y: 0.0, w: 1920.0, h: 1080.0 };
+
+    #[test]
+    fn text_round_trips() {
+        for s in [Settings::default(), Settings { pos: Some((-120.5, 44.0)), muted: true }] {
+            assert_eq!(Settings::parse(&s.to_text()), s);
+        }
+    }
+
+    #[test]
+    fn damaged_text_is_ignored() {
+        assert_eq!(Settings::parse("garbage\nx=abc\ny=5\nmuted=yes\n=\n"), Settings::default());
+        assert_eq!(Settings::parse("x=NaN\ny=inf\nmuted=true"), Settings { pos: None, muted: true });
+    }
+
+    #[test]
+    fn saves_and_loads_from_disk() {
+        let dir = std::env::temp_dir().join(format!("hbeat-test-{}", std::process::id()));
+        let path = dir.join("nested/settings.txt");
+        assert_eq!(Settings::load(&path), Settings::default()); // missing file
+        let s = Settings { pos: Some((10.0, 20.0)), muted: true };
+        s.save(&path).unwrap();
+        assert_eq!(Settings::load(&path), s);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn on_screen_position_is_kept() {
+        assert_eq!(restore_position((100.0, 200.0), (280.0, 234.0), &[MAIN]), Some((100.0, 200.0)));
+        assert_eq!(restore_position((-500.0, 50.0), (280.0, 234.0), &[MAIN, LEFT]), Some((-500.0, 50.0)));
+    }
+
+    #[test]
+    fn position_near_an_edge_is_nudged_inside() {
+        // e.g. saved while shrunk to the small icon in the bottom-right corner
+        assert_eq!(restore_position((1400.0, 860.0), (280.0, 234.0), &[MAIN]), Some((1160.0, 666.0)));
+    }
+
+    #[test]
+    fn position_on_a_missing_screen_is_rejected() {
+        assert_eq!(restore_position((-500.0, 50.0), (280.0, 234.0), &[MAIN]), None);
+        assert_eq!(restore_position((0.0, 0.0), (280.0, 234.0), &[]), None);
+    }
+}
