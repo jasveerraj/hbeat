@@ -2,7 +2,7 @@
 
 A tiny floating macOS widget that shows CPU and memory usage, written in Rust.
 
-> **Preview (v0.1.1).** It works on the author's Mac, but its automated tests cover only parts of it,
+> **Preview (v0.1.2).** It works on the author's Mac, but its automated tests cover only parts of it,
 > it is not notarized by Apple, and it has had limited testing. See [Known limits](#known-limits).
 
 <p>
