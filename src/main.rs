@@ -17,6 +17,7 @@ use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, MouseButton, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, NamedKey};
+use winit::monitor::MonitorHandle;
 use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS, WindowAttributesExtMacOS};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{Window, WindowId, WindowLevel};
@@ -61,6 +62,16 @@ struct App {
     /// What is currently on disk, and whether the window has moved since.
     saved: Settings,
     moved: bool,
+    /// Set while a tall view has pushed the window up from where the user left it.
+    raised: Option<Raised>,
+}
+
+#[derive(Clone, Copy)]
+struct Raised {
+    /// Where the window belongs once it shrinks again.
+    home: (f64, f64),
+    /// Where we put it. If it is no longer there, the user has dragged it.
+    at: (f64, f64),
 }
 
 impl App {
@@ -69,6 +80,7 @@ impl App {
         let mut app = Self {
             saved,
             moved: false,
+            raised: None,
             window: None,
             surface: None,
             ctx: None,
@@ -97,15 +109,43 @@ impl App {
 
     /// Remember position and mute. Writes only when something changed; failures are ignored.
     fn save_settings(&mut self) {
-        let (Some(win), Some(path)) = (&self.window, settings::default_path()) else { return };
-        let pos = win.outer_position().ok().map(|p| {
-            let l = p.to_logical::<f64>(win.scale_factor());
-            (l.x, l.y)
-        });
-        let now = Settings { pos: pos.or(self.saved.pos), muted: self.alerter.muted };
+        let Some(path) = settings::default_path() else { return };
+        let now = Settings { pos: self.home_position().or(self.saved.pos), muted: self.alerter.muted };
         if now != self.saved && now.save(&path).is_ok() {
             self.saved = now;
         }
+    }
+
+    /// Top-left corner of the window in logical coordinates.
+    fn position(&self) -> Option<(f64, f64)> {
+        let win = self.window.as_ref()?;
+        let p = win.outer_position().ok()?.to_logical::<f64>(win.scale_factor());
+        Some((p.x, p.y))
+    }
+
+    /// Where the user left the window, ignoring any temporary raise.
+    fn home_position(&self) -> Option<(f64, f64)> {
+        let now = self.position()?;
+        Some(match self.raised {
+            Some(r) if (r.at.0 - now.0).abs() < 1.0 && (r.at.1 - now.1).abs() < 1.0 => r.home,
+            _ => now,
+        })
+    }
+
+    /// Move the window up while a tall view would hang off the bottom, and back as it shrinks.
+    fn keep_on_screen(&mut self, height: f64) {
+        let (Some(win), Some(home)) = (self.window.clone(), self.home_position()) else { return };
+        // The card and smaller views stay exactly where the user put them.
+        let y = if height > FULL.1 {
+            settings::fit_top(home, height, &screens(win.available_monitors()))
+        } else {
+            home.1
+        };
+        if self.raised.is_none() && y == home.1 {
+            return;
+        }
+        win.set_outer_position(LogicalPosition::new(home.0, y));
+        self.raised = (y != home.1).then(|| Raised { home, at: self.position().unwrap_or((home.0, y)) });
     }
 
     fn size(&self) -> (f64, f64) {
@@ -124,6 +164,7 @@ impl App {
             self.animating = false;
             if let Some(win) = self.window.clone() {
                 let _ = win.request_inner_size(LogicalSize::new(w, h));
+                self.keep_on_screen(h);
                 win.request_redraw();
             }
         }
@@ -139,6 +180,7 @@ impl App {
         }
         if let Some(win) = self.window.clone() {
             let _ = win.request_inner_size(LogicalSize::new(self.cur.0, self.cur.1.round()));
+            self.keep_on_screen(self.cur.1.round());
             win.request_redraw();
         }
     }
@@ -155,6 +197,16 @@ impl App {
         self.renderer.render(&self.sampler, phys.width, phys.height, scale, self.compact, self.expanded, self.icon, self.ram_open, self.animating, &mut buf);
         let _ = buf.present();
     }
+}
+
+fn screens(monitors: impl Iterator<Item = MonitorHandle>) -> Vec<Rect> {
+    monitors
+        .map(|m| {
+            let sf = m.scale_factor();
+            let (p, s) = (m.position().to_logical::<f64>(sf), m.size().to_logical::<f64>(sf));
+            Rect { x: p.x, y: p.y, w: s.width, h: s.height }
+        })
+        .collect()
 }
 
 /// Make the panel float above full-screen apps and follow the user across Spaces.
@@ -202,14 +254,7 @@ impl ApplicationHandler for App {
 
         // Last position if that screen is still there; otherwise the top-right corner of the
         // primary monitor, below the menu bar.
-        let screens: Vec<Rect> = el
-            .available_monitors()
-            .map(|m| {
-                let sf = m.scale_factor();
-                let (p, s) = (m.position().to_logical::<f64>(sf), m.size().to_logical::<f64>(sf));
-                Rect { x: p.x, y: p.y, w: s.width, h: s.height }
-            })
-            .collect();
+        let screens = screens(el.available_monitors());
         if let Some((x, y)) = self.saved.pos.and_then(|p| settings::restore_position(p, (w, h), &screens)) {
             win.set_outer_position(LogicalPosition::new(x, y));
         } else if let Some(m) = el.primary_monitor() {

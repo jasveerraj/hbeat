@@ -76,6 +76,23 @@ pub fn restore_position(pos: (f64, f64), size: (f64, f64), screens: &[Rect]) -> 
     Some((clamp(x, s.x, s.x + s.w - size.0), clamp(y, s.y, s.y + s.h - size.1)))
 }
 
+/// Top edge for a window of `height` whose usual top-left corner is `pos`: moved up just enough
+/// to keep the bottom on that screen, but never above the screen's top.
+pub fn fit_top(pos: (f64, f64), height: f64, screens: &[Rect]) -> f64 {
+    let (x, y) = pos;
+    // Match on x first so a window parked partly below a screen still belongs to it.
+    let on_x = |s: &&Rect| x >= s.x && x < s.x + s.w;
+    let screen = screens
+        .iter()
+        .filter(on_x)
+        .find(|s| y >= s.y && y < s.y + s.h)
+        .or_else(|| screens.iter().find(on_x));
+    match screen {
+        Some(s) => y.min(s.y + s.h - height).max(s.y.min(y)),
+        None => y,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,6 +134,20 @@ mod tests {
     fn position_near_an_edge_is_nudged_inside() {
         // e.g. saved while shrunk to the small icon in the bottom-right corner
         assert_eq!(restore_position((1400.0, 860.0), (280.0, 234.0), &[MAIN]), Some((1160.0, 666.0)));
+    }
+
+    #[test]
+    fn tall_view_is_raised_only_as_far_as_needed() {
+        assert_eq!(fit_top((100.0, 100.0), 742.0, &[MAIN]), 100.0); // already fits
+        assert_eq!(fit_top((100.0, 666.0), 540.0, &[MAIN]), 360.0);
+        assert_eq!(fit_top((-500.0, 800.0), 742.0, &[MAIN, LEFT]), 338.0); // other screen
+    }
+
+    #[test]
+    fn view_taller_than_the_screen_stops_at_the_top() {
+        let small = Rect { x: 0.0, y: 0.0, w: 1280.0, h: 720.0 };
+        assert_eq!(fit_top((10.0, 400.0), 742.0, &[small]), 0.0);
+        assert_eq!(fit_top((5000.0, 400.0), 742.0, &[small]), 400.0); // on no screen: leave it
     }
 
     #[test]

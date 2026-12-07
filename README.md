@@ -22,6 +22,7 @@ A tiny floating macOS widget that shows CPU and memory usage, written in Rust.
 - **Card:** CPU and memory percentages, 60-second graphs, memory used, the busiest process and swap.
 - **See more:** per-core load, load average, swap, uptime and the top three processes by CPU.
 - **RAM map:** the top four apps by memory, other apps, wired, compressed, cached and free memory.
+- Near the bottom of the screen, the widget moves up while a taller view is open and returns when you close it.
 - **Pill** and **icon** views for when you want it out of the way.
 - **Colours:** green at low load, amber at medium, red at high.
 - **Sound alerts** when CPU or memory stays very high.
@@ -118,7 +119,7 @@ about 1.1 MB. Your numbers will differ.
 - Intel Macs and older macOS versions are untested.
 - Memory used is counted as app + wired + compressed, the categories Activity Monitor uses. Small differences are possible.
 - Per-app sizes in the RAM map are estimates, scaled to fit total app memory.
-- The fully expanded view is 742 points tall and may not fit on a small screen.
+- The fully expanded view is 742 points tall, so part of it is cut off on a screen shorter than that.
 - The view (card, pill or icon) is not remembered after quitting; position and mute are.
 - No settings screen and no built-in start-at-login option.
 
