@@ -1,15 +1,35 @@
-//! The few things remembered between launches: window position and mute.
+//! The few things remembered between launches: window position, mute and which view was open.
 //! Stored as plain `key=value` lines in ~/Library/Application Support/hbeat/settings.txt.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// The three shapes the widget can take when closed up. "See more" is not remembered.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum View {
+    #[default]
+    Card,
+    Pill,
+    Icon,
+}
+
+impl View {
+    fn name(self) -> &'static str {
+        match self {
+            View::Card => "card",
+            View::Pill => "pill",
+            View::Icon => "icon",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Settings {
     /// Top-left corner of the window, in logical (point) screen coordinates.
     pub pos: Option<(f64, f64)>,
     pub muted: bool,
+    pub view: View,
 }
 
 /// A screen rectangle in logical coordinates.
@@ -29,7 +49,7 @@ pub fn default_path() -> Option<PathBuf> {
 impl Settings {
     /// Unknown or damaged lines are ignored, so a bad file never stops the app.
     pub fn parse(text: &str) -> Self {
-        let (mut x, mut y, mut muted) = (None, None, false);
+        let (mut x, mut y, mut muted, mut view) = (None, None, false, View::Card);
         for line in text.lines() {
             let Some((key, value)) = line.split_once('=') else { continue };
             let number = || value.trim().parse::<f64>().ok().filter(|n| n.is_finite());
@@ -37,14 +57,21 @@ impl Settings {
                 "x" => x = number(),
                 "y" => y = number(),
                 "muted" => muted = value.trim() == "true",
+                "view" => {
+                    view = match value.trim() {
+                        "pill" => View::Pill,
+                        "icon" => View::Icon,
+                        _ => View::Card,
+                    }
+                }
                 _ => {}
             }
         }
-        Self { pos: x.zip(y), muted }
+        Self { pos: x.zip(y), muted, view }
     }
 
     pub fn to_text(self) -> String {
-        let mut out = format!("muted={}\n", self.muted);
+        let mut out = format!("muted={}\nview={}\n", self.muted, self.view.name());
         if let Some((x, y)) = self.pos {
             out += &format!("x={x}\ny={y}\n");
         }
@@ -102,7 +129,11 @@ mod tests {
 
     #[test]
     fn text_round_trips() {
-        for s in [Settings::default(), Settings { pos: Some((-120.5, 44.0)), muted: true }] {
+        for s in [
+            Settings::default(),
+            Settings { pos: Some((-120.5, 44.0)), muted: true, view: View::Icon },
+            Settings { pos: None, muted: false, view: View::Pill },
+        ] {
             assert_eq!(Settings::parse(&s.to_text()), s);
         }
     }
@@ -110,7 +141,15 @@ mod tests {
     #[test]
     fn damaged_text_is_ignored() {
         assert_eq!(Settings::parse("garbage\nx=abc\ny=5\nmuted=yes\n=\n"), Settings::default());
-        assert_eq!(Settings::parse("x=NaN\ny=inf\nmuted=true"), Settings { pos: None, muted: true });
+        assert_eq!(Settings::parse("x=NaN\ny=inf\nmuted=true"), Settings { pos: None, muted: true, view: View::Card });
+        assert_eq!(Settings::parse("view=sideways").view, View::Card);
+    }
+
+    #[test]
+    fn files_from_older_versions_open_as_the_card() {
+        let old = Settings::parse("muted=true\nx=10\ny=20\n");
+        assert_eq!(old, Settings { pos: Some((10.0, 20.0)), muted: true, view: View::Card });
+        assert_eq!(Settings::parse("view=icon\n").view, View::Icon);
     }
 
     #[test]
@@ -118,7 +157,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("hbeat-test-{}", std::process::id()));
         let path = dir.join("nested/settings.txt");
         assert_eq!(Settings::load(&path), Settings::default()); // missing file
-        let s = Settings { pos: Some((10.0, 20.0)), muted: true };
+        let s = Settings { pos: Some((10.0, 20.0)), muted: true, view: View::Pill };
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path), s);
         fs::remove_dir_all(dir).unwrap();

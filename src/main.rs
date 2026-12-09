@@ -24,7 +24,7 @@ use winit::window::{Window, WindowId, WindowLevel};
 
 use gfx::Renderer;
 use alert::Alerter;
-use settings::{Rect, Settings};
+use settings::{Rect, Settings, View};
 use stats::Sampler;
 
 const TICK: Duration = Duration::from_millis(1000);
@@ -102,15 +102,23 @@ impl App {
             last_click: None,
             next_tick: Instant::now() + TICK,
         };
+        app.icon = saved.view == View::Icon;
+        app.compact = saved.view == View::Pill;
+        app.cur = app.size();
+        app.target_h = app.cur.1;
         app.alerter.muted = saved.muted;
         app.sampler.muted = saved.muted;
         app
     }
 
-    /// Remember position and mute. Writes only when something changed; failures are ignored.
+    fn view(&self) -> View {
+        if self.icon { View::Icon } else if self.compact { View::Pill } else { View::Card }
+    }
+
+    /// Remember position, mute and view. Writes only when something changed; failures are ignored.
     fn save_settings(&mut self) {
         let Some(path) = settings::default_path() else { return };
-        let now = Settings { pos: self.home_position().or(self.saved.pos), muted: self.alerter.muted };
+        let now = Settings { pos: self.home_position().or(self.saved.pos), muted: self.alerter.muted, view: self.view() };
         if now != self.saved && now.save(&path).is_ok() {
             self.saved = now;
         }
@@ -168,6 +176,7 @@ impl App {
                 win.request_redraw();
             }
         }
+        self.save_settings();
     }
 
     fn step_anim(&mut self) {

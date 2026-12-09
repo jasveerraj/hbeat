@@ -108,7 +108,7 @@ about 1.1 MB. Your numbers will differ.
 - hbeat reads CPU and memory statistics and process names from your Mac.
 - Its own code makes no network connections.
 - It writes one small file, `~/Library/Application Support/hbeat/settings.txt`, holding the
-  window position and mute setting. Delete it to reset them.
+  window position, mute setting and whether it was a card, pill or icon. Delete it to reset them.
 - It does not stop processes or change system settings.
 - To play alerts it runs the macOS `afplay` command with a built-in system sound.
 
@@ -120,7 +120,7 @@ about 1.1 MB. Your numbers will differ.
 - Memory used is counted as app + wired + compressed, the categories Activity Monitor uses. Small differences are possible.
 - Per-app sizes in the RAM map are estimates, scaled to fit total app memory.
 - The fully expanded view is 742 points tall, so part of it is cut off on a screen shorter than that.
-- The view (card, pill or icon) is not remembered after quitting; position and mute are.
+- "See more" and the RAM map always start closed; position, mute and the card, pill or icon view are remembered.
 - No settings screen and no built-in start-at-login option.
 
 ## Licence
