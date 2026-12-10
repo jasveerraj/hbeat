@@ -1,5 +1,7 @@
 # hbeat
 
+[![CI](https://github.com/jasveerraj/hbeat/actions/workflows/ci.yml/badge.svg)](https://github.com/jasveerraj/hbeat/actions/workflows/ci.yml)
+
 A tiny floating macOS widget that shows CPU and memory usage, written in Rust.
 
 > **Preview (v0.1.3).** It works on the author's Mac, but its automated tests cover only parts of it,
