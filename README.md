@@ -45,7 +45,7 @@ Values refresh every second. The process lists refresh every three seconds.
 | `t` | Play a test alert |
 | Right-click, `q` or `Esc` | Quit |
 
-Click the widget first so that it receives key presses.
+Click the widget first so that it receives key presses. The letter keys also work with Caps Lock on.
 
 ## Alerts
 
@@ -116,7 +116,7 @@ about 1.1 MB. Your numbers will differ.
 
 ## Known limits
 
-- Automated tests cover the colour levels, alert thresholds, text shortening, history and a drawing check. Window handling, clicks and key presses are not tested.
+- Automated tests cover the colour levels, alert thresholds, text shortening, history, a drawing check and which keys do what. Window handling and clicks are not tested.
 - Ad-hoc signed and not notarized.
 - Intel Macs and older macOS versions are untested.
 - Memory used is counted as app + wired + compressed, the categories Activity Monitor uses. Small differences are possible.

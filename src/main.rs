@@ -319,28 +319,17 @@ impl ApplicationHandler for App {
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::Moved(_) => self.moved = true,
             WindowEvent::RedrawRequested => self.draw(),
-            WindowEvent::KeyboardInput { event, .. }
-                if event.state == ElementState::Pressed
-                    && matches!(&event.logical_key, Key::Character(c) if c.as_str() == "m") =>
-            {
-                self.alerter.muted = !self.alerter.muted;
-                self.sampler.muted = self.alerter.muted;
-                if let Some(w) = &self.window { w.request_redraw(); }
-                self.save_settings();
-            }
-            WindowEvent::KeyboardInput { event, .. }
-                if event.state == ElementState::Pressed
-                    && matches!(&event.logical_key, Key::Character(c) if c.as_str() == "t") =>
-            {
-                self.alerter.test();
-            }
-            WindowEvent::KeyboardInput { event, .. }
-                if event.state == ElementState::Pressed
-                    && (matches!(&event.logical_key, Key::Named(NamedKey::Escape))
-                        || matches!(&event.logical_key, Key::Character(c) if c.as_str() == "q")) =>
-            {
-                el.exit()
-            }
+            WindowEvent::KeyboardInput { event, .. } => match key_action(event.state, &event.logical_key) {
+                Some(KeyAction::Mute) => {
+                    self.alerter.muted = !self.alerter.muted;
+                    self.sampler.muted = self.alerter.muted;
+                    if let Some(w) = &self.window { w.request_redraw(); }
+                    self.save_settings();
+                }
+                Some(KeyAction::TestAlert) => self.alerter.test(),
+                Some(KeyAction::Quit) => el.exit(),
+                None => {}
+            },
             WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => match button {
                 MouseButton::Right => el.exit(),
                 MouseButton::Left if self.icon => {
@@ -409,6 +398,26 @@ impl ApplicationHandler for App {
     }
 }
 
+#[derive(Debug, PartialEq)]
+enum KeyAction { Mute, TestAlert, Quit }
+
+/// What a key does. Only presses count (not releases), and letters work with Caps Lock or Shift too.
+fn key_action(state: ElementState, key: &Key) -> Option<KeyAction> {
+    if state != ElementState::Pressed {
+        return None;
+    }
+    match key {
+        Key::Named(NamedKey::Escape) => Some(KeyAction::Quit),
+        Key::Character(c) => match c.to_lowercase().as_str() {
+            "m" => Some(KeyAction::Mute),
+            "t" => Some(KeyAction::TestAlert),
+            "q" => Some(KeyAction::Quit),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 fn main() {
     let mut b = EventLoop::builder();
     // Menu-bar-less agent app: no Dock icon, no app switcher entry.
@@ -417,4 +426,29 @@ fn main() {
     el.set_control_flow(ControlFlow::Wait);
     let mut app = App::new();
     el.run_app(&mut app).expect("run");
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+
+    fn ch(s: &str) -> Key { Key::Character(s.into()) }
+
+    #[test]
+    fn keys_fire_on_press_only() {
+        assert_eq!(key_action(ElementState::Pressed, &ch("q")), Some(KeyAction::Quit));
+        assert_eq!(key_action(ElementState::Released, &ch("q")), None);
+        assert_eq!(key_action(ElementState::Released, &Key::Named(NamedKey::Escape)), None);
+        assert_eq!(key_action(ElementState::Released, &ch("m")), None);
+    }
+
+    #[test]
+    fn keys_ignore_caps_lock_and_shift() {
+        for (k, want) in [("m", KeyAction::Mute), ("M", KeyAction::Mute), ("t", KeyAction::TestAlert), ("T", KeyAction::TestAlert), ("q", KeyAction::Quit), ("Q", KeyAction::Quit)] {
+            assert_eq!(key_action(ElementState::Pressed, &ch(k)), Some(want), "{k}");
+        }
+        assert_eq!(key_action(ElementState::Pressed, &Key::Named(NamedKey::Escape)), Some(KeyAction::Quit));
+        assert_eq!(key_action(ElementState::Pressed, &ch("x")), None);
+        assert_eq!(key_action(ElementState::Pressed, &Key::Named(NamedKey::Enter)), None);
+    }
 }
