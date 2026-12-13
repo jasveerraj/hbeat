@@ -103,7 +103,12 @@ enum Face {
     Bold,
 }
 
+/// Logical x-range of the "Open at login" tick box, between "RAM MAP" and the total on that row.
+pub const LOGIN_X: (f64, f64) = (94.0, 182.0);
+
 pub struct Renderer {
+    /// Whether hbeat opens at login; None hides the tick box (not running as an installed app).
+    pub login: Option<bool>,
     regular: Option<Font>,
     bold: Option<Font>,
     cache: HashMap<(Face, char, u32), (Metrics, Vec<u8>)>,
@@ -113,7 +118,7 @@ pub struct Renderer {
 impl Renderer {
     pub fn new() -> Self {
         let (regular, bold) = load_fonts();
-        Self { regular, bold, cache: HashMap::new(), pix: None }
+        Self { login: None, regular, bold, cache: HashMap::new(), pix: None }
     }
 
     fn font(&self, f: Face) -> Option<&Font> {
@@ -431,9 +436,37 @@ impl Renderer {
                 pix.stroke_path(&ch, &paint_solid(col(MUTED, 1.0)), &stk, ts, None);
             }
         }
+        if let Some(on) = self.login {
+            self.draw_login(on, sc);
+        }
         if ram_open {
             self.draw_ram_map(st, left, right, sc);
         }
+    }
+
+    fn draw_login(&mut self, on: bool, sc: f32) {
+        let ts = Transform::from_scale(sc, sc);
+        let label = "Open at login";
+        let w = 16.0 + self.text_width(Face::Regular, label, 10.0, 0.0);
+        let x = (LOGIN_X.0 + LOGIN_X.1) as f32 / 2.0 - w / 2.0;
+        let y = 512.0;
+        if let (Some(pix), Some(square)) = (self.pix.as_mut(), rrect(x, y, 10.0, 10.0, 2.5)) {
+            if on {
+                pix.fill_path(&square, &paint_solid(col(GREEN, 1.0)), FillRule::Winding, ts, None);
+                let mut pb = PathBuilder::new();
+                pb.move_to(x + 2.4, y + 5.2);
+                pb.line_to(x + 4.3, y + 7.1);
+                pb.line_to(x + 7.8, y + 3.0);
+                if let Some(tick) = pb.finish() {
+                    let stk = Stroke { width: 1.4, line_cap: tiny_skia::LineCap::Round, line_join: tiny_skia::LineJoin::Round, ..Stroke::default() };
+                    pix.stroke_path(&tick, &paint_solid(Color::from_rgba8(14, 16, 22, 255)), &stk, ts, None);
+                }
+            } else {
+                let stk = Stroke { width: 1.1, ..Stroke::default() };
+                pix.stroke_path(&square, &paint_solid(col(MUTED, 0.8)), &stk, ts, None);
+            }
+        }
+        self.text(Face::Regular, label, x + 16.0, 521.0, 10.0, 0.0, MUTED, 1.0, sc);
     }
 
     fn draw_ram_map(&mut self, st: &Sampler, left: f32, right: f32, sc: f32) {

@@ -5,6 +5,7 @@
 
 mod alert;
 mod gfx;
+mod login;
 mod settings;
 mod stats;
 
@@ -102,6 +103,7 @@ impl App {
             last_click: None,
             next_tick: Instant::now() + TICK,
         };
+        app.renderer.login = login_state();
         app.icon = saved.view == View::Icon;
         app.compact = saved.view == View::Pill;
         app.cur = app.size();
@@ -109,6 +111,14 @@ impl App {
         app.alerter.muted = saved.muted;
         app.sampler.muted = saved.muted;
         app
+    }
+
+    fn toggle_login(&mut self) {
+        let (Some(exe), Some(plist), Some(on)) = (installed_exe(), plist_path(), self.renderer.login) else { return };
+        // A failed write leaves the box as it was, because the state is read back from disk.
+        let _ = login::set(&plist, &exe, !on);
+        self.renderer.login = login_state();
+        if let Some(w) = &self.window { w.request_redraw(); }
     }
 
     fn view(&self) -> View {
@@ -206,6 +216,23 @@ impl App {
         self.renderer.render(&self.sampler, phys.width, phys.height, scale, self.compact, self.expanded, self.icon, self.ram_open, self.animating, &mut buf);
         let _ = buf.present();
     }
+}
+
+/// The running binary, when it belongs to an installed app that may open at login.
+fn installed_exe() -> Option<std::path::PathBuf> {
+    std::env::current_exe().ok().filter(|p| login::installed(p))
+}
+
+fn plist_path() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME").map(|h| login::plist_path(std::path::Path::new(&h)))
+}
+
+fn login_state() -> Option<bool> {
+    Some(login::enabled(&plist_path()?, &installed_exe()?))
+}
+
+fn on_login_box(x: f64, y: f64) -> bool {
+    (gfx::LOGIN_X.0..gfx::LOGIN_X.1).contains(&x) && (RAM_Y.0..RAM_Y.1).contains(&y)
 }
 
 fn screens(monitors: impl Iterator<Item = MonitorHandle>) -> Vec<Rect> {
@@ -345,6 +372,9 @@ impl ApplicationHandler for App {
                     self.expanded = !self.expanded;
                     self.apply_size();
                 }
+                MouseButton::Left if !self.compact && self.expanded && self.renderer.login.is_some() && on_login_box(self.cursor_x, self.cursor_y) => {
+                    self.toggle_login();
+                }
                 MouseButton::Left if !self.compact && self.expanded && (RAM_Y.0..RAM_Y.1).contains(&self.cursor_y) => {
                     self.ram_open = !self.ram_open;
                     self.apply_size();
@@ -433,6 +463,14 @@ mod key_tests {
     use super::*;
 
     fn ch(s: &str) -> Key { Key::Character(s.into()) }
+
+    #[test]
+    fn login_box_leaves_the_rest_of_the_ram_row() {
+        assert!(on_login_box(140.0, 515.0));
+        for (x, y) in [(40.0, 515.0), (240.0, 515.0), (140.0, 490.0), (140.0, 535.0)] {
+            assert!(!on_login_box(x, y), "{x},{y}");
+        }
+    }
 
     #[test]
     fn keys_fire_on_press_only() {
