@@ -1,11 +1,11 @@
-//! The few things remembered between launches: window position, mute and which view was open.
+//! The few things remembered between launches: window position, mute and which views were open.
 //! Stored as plain `key=value` lines in ~/Library/Application Support/hbeat/settings.txt.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// The three shapes the widget can take when closed up. "See more" is not remembered.
+/// The three shapes the widget can take.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub enum View {
     #[default]
@@ -30,6 +30,9 @@ pub struct Settings {
     pub pos: Option<(f64, f64)>,
     pub muted: bool,
     pub view: View,
+    /// Whether "See more" and, inside it, the RAM map were open.
+    pub expanded: bool,
+    pub ram_open: bool,
 }
 
 /// A screen rectangle in logical coordinates.
@@ -50,6 +53,7 @@ impl Settings {
     /// Unknown or damaged lines are ignored, so a bad file never stops the app.
     pub fn parse(text: &str) -> Self {
         let (mut x, mut y, mut muted, mut view) = (None, None, false, View::Card);
+        let (mut expanded, mut ram_open) = (false, false);
         for line in text.lines() {
             let Some((key, value)) = line.split_once('=') else { continue };
             let number = || value.trim().parse::<f64>().ok().filter(|n| n.is_finite());
@@ -57,6 +61,8 @@ impl Settings {
                 "x" => x = number(),
                 "y" => y = number(),
                 "muted" => muted = value.trim() == "true",
+                "expanded" => expanded = value.trim() == "true",
+                "ram_open" => ram_open = value.trim() == "true",
                 "view" => {
                     view = match value.trim() {
                         "pill" => View::Pill,
@@ -67,11 +73,11 @@ impl Settings {
                 _ => {}
             }
         }
-        Self { pos: x.zip(y), muted, view }
+        Self { pos: x.zip(y), muted, view, expanded, ram_open }
     }
 
     pub fn to_text(self) -> String {
-        let mut out = format!("muted={}\nview={}\n", self.muted, self.view.name());
+        let mut out = format!("muted={}\nview={}\nexpanded={}\nram_open={}\n", self.muted, self.view.name(), self.expanded, self.ram_open);
         if let Some((x, y)) = self.pos {
             out += &format!("x={x}\ny={y}\n");
         }
@@ -131,8 +137,8 @@ mod tests {
     fn text_round_trips() {
         for s in [
             Settings::default(),
-            Settings { pos: Some((-120.5, 44.0)), muted: true, view: View::Icon },
-            Settings { pos: None, muted: false, view: View::Pill },
+            Settings { pos: Some((-120.5, 44.0)), muted: true, view: View::Icon, expanded: true, ram_open: false },
+            Settings { pos: None, muted: false, view: View::Pill, expanded: true, ram_open: true },
         ] {
             assert_eq!(Settings::parse(&s.to_text()), s);
         }
@@ -141,14 +147,14 @@ mod tests {
     #[test]
     fn damaged_text_is_ignored() {
         assert_eq!(Settings::parse("garbage\nx=abc\ny=5\nmuted=yes\n=\n"), Settings::default());
-        assert_eq!(Settings::parse("x=NaN\ny=inf\nmuted=true"), Settings { pos: None, muted: true, view: View::Card });
+        assert_eq!(Settings::parse("x=NaN\ny=inf\nmuted=true"), Settings { muted: true, ..Settings::default() });
         assert_eq!(Settings::parse("view=sideways").view, View::Card);
     }
 
     #[test]
     fn files_from_older_versions_open_as_the_card() {
         let old = Settings::parse("muted=true\nx=10\ny=20\n");
-        assert_eq!(old, Settings { pos: Some((10.0, 20.0)), muted: true, view: View::Card });
+        assert_eq!(old, Settings { pos: Some((10.0, 20.0)), muted: true, ..Settings::default() });
         assert_eq!(Settings::parse("view=icon\n").view, View::Icon);
     }
 
@@ -157,7 +163,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("hbeat-test-{}", std::process::id()));
         let path = dir.join("nested/settings.txt");
         assert_eq!(Settings::load(&path), Settings::default()); // missing file
-        let s = Settings { pos: Some((10.0, 20.0)), muted: true, view: View::Pill };
+        let s = Settings { pos: Some((10.0, 20.0)), muted: true, view: View::Pill, ..Settings::default() };
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path), s);
         fs::remove_dir_all(dir).unwrap();

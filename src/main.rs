@@ -106,6 +106,8 @@ impl App {
         app.renderer.login = login_state();
         app.icon = saved.view == View::Icon;
         app.compact = saved.view == View::Pill;
+        app.expanded = saved.expanded;
+        app.ram_open = saved.ram_open;
         app.cur = app.size();
         app.target_h = app.cur.1;
         app.alerter.muted = saved.muted;
@@ -125,10 +127,16 @@ impl App {
         if self.icon { View::Icon } else if self.compact { View::Pill } else { View::Card }
     }
 
-    /// Remember position, mute and view. Writes only when something changed; failures are ignored.
+    /// Remember position, mute and views. Writes only when something changed; failures are ignored.
     fn save_settings(&mut self) {
         let Some(path) = settings::default_path() else { return };
-        let now = Settings { pos: self.home_position().or(self.saved.pos), muted: self.alerter.muted, view: self.view() };
+        let now = Settings {
+            pos: self.home_position().or(self.saved.pos),
+            muted: self.alerter.muted,
+            view: self.view(),
+            expanded: self.expanded,
+            ram_open: self.ram_open,
+        };
         if now != self.saved && now.save(&path).is_ok() {
             self.saved = now;
         }
@@ -291,7 +299,8 @@ impl ApplicationHandler for App {
         // Last position if that screen is still there; otherwise the top-right corner of the
         // primary monitor, below the menu bar.
         let screens = screens(el.available_monitors());
-        if let Some((x, y)) = self.saved.pos.and_then(|p| settings::restore_position(p, (w, h), &screens)) {
+        // A tall view is placed as if it were the card, then raised below, so the saved spot is kept.
+        if let Some((x, y)) = self.saved.pos.and_then(|p| settings::restore_position(p, (w, h.min(FULL.1)), &screens)) {
             win.set_outer_position(LogicalPosition::new(x, y));
         } else if let Some(m) = el.primary_monitor() {
             let sf = m.scale_factor();
@@ -306,6 +315,7 @@ impl ApplicationHandler for App {
         self.ctx = Some(ctx);
         self.surface = Some(surface);
         self.window = Some(win);
+        self.keep_on_screen(h);
         self.sampler.sample();
         self.draw();
         el.set_control_flow(ControlFlow::WaitUntil(self.next_tick));
