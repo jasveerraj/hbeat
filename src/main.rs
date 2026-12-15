@@ -24,7 +24,7 @@ use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{Window, WindowId, WindowLevel};
 
 use gfx::Renderer;
-use alert::Alerter;
+use alert::{Alerter, Thresholds};
 use settings::{Rect, Settings, View};
 use stats::Sampler;
 
@@ -86,7 +86,7 @@ impl App {
             surface: None,
             ctx: None,
             sampler: Sampler::new(),
-            alerter: Alerter::new(),
+            alerter: Alerter::with_thresholds(Thresholds::with_overrides(saved.alerts)),
             renderer: Renderer::new(),
             compact: false,
             expanded: false,
@@ -136,6 +136,7 @@ impl App {
             view: self.view(),
             expanded: self.expanded,
             ram_open: self.ram_open,
+            alerts: self.saved.alerts,
         };
         if now != self.saved && now.save(&path).is_ok() {
             self.saved = now;

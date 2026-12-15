@@ -33,6 +33,9 @@ pub struct Settings {
     /// Whether "See more" and, inside it, the RAM map were open.
     pub expanded: bool,
     pub ram_open: bool,
+    /// Alert levels typed into the file by hand: warn_cpu, warn_mem, crit_cpu, crit_mem.
+    /// Kept as written so saving never erases them.
+    pub alerts: [Option<f32>; 4],
 }
 
 /// A screen rectangle in logical coordinates.
@@ -54,6 +57,7 @@ impl Settings {
     pub fn parse(text: &str) -> Self {
         let (mut x, mut y, mut muted, mut view) = (None, None, false, View::Card);
         let (mut expanded, mut ram_open) = (false, false);
+        let mut alerts = [None; 4];
         for line in text.lines() {
             let Some((key, value)) = line.split_once('=') else { continue };
             let number = || value.trim().parse::<f64>().ok().filter(|n| n.is_finite());
@@ -63,6 +67,10 @@ impl Settings {
                 "muted" => muted = value.trim() == "true",
                 "expanded" => expanded = value.trim() == "true",
                 "ram_open" => ram_open = value.trim() == "true",
+                "warn_cpu" => alerts[0] = number().map(|n| n as f32),
+                "warn_mem" => alerts[1] = number().map(|n| n as f32),
+                "crit_cpu" => alerts[2] = number().map(|n| n as f32),
+                "crit_mem" => alerts[3] = number().map(|n| n as f32),
                 "view" => {
                     view = match value.trim() {
                         "pill" => View::Pill,
@@ -73,13 +81,18 @@ impl Settings {
                 _ => {}
             }
         }
-        Self { pos: x.zip(y), muted, view, expanded, ram_open }
+        Self { pos: x.zip(y), muted, view, expanded, ram_open, alerts }
     }
 
     pub fn to_text(self) -> String {
         let mut out = format!("muted={}\nview={}\nexpanded={}\nram_open={}\n", self.muted, self.view.name(), self.expanded, self.ram_open);
         if let Some((x, y)) = self.pos {
             out += &format!("x={x}\ny={y}\n");
+        }
+        for (name, v) in ["warn_cpu", "warn_mem", "crit_cpu", "crit_mem"].iter().zip(self.alerts) {
+            if let Some(v) = v {
+                out += &format!("{name}={v}\n");
+            }
         }
         out
     }
@@ -137,8 +150,9 @@ mod tests {
     fn text_round_trips() {
         for s in [
             Settings::default(),
-            Settings { pos: Some((-120.5, 44.0)), muted: true, view: View::Icon, expanded: true, ram_open: false },
-            Settings { pos: None, muted: false, view: View::Pill, expanded: true, ram_open: true },
+            Settings { pos: Some((-120.5, 44.0)), muted: true, view: View::Icon, expanded: true, ram_open: false, alerts: [None; 4] },
+            Settings { pos: None, muted: false, view: View::Pill, expanded: true, ram_open: true, alerts: [None; 4] },
+            Settings { alerts: [Some(80.0), None, Some(95.5), Some(99.0)], ..Settings::default() },
         ] {
             assert_eq!(Settings::parse(&s.to_text()), s);
         }

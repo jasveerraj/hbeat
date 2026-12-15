@@ -4,22 +4,54 @@
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-const WARN_CPU: f32 = 90.0;
-const WARN_MEM: f32 = 92.0;
-const CRIT_CPU: f32 = 97.0;
-const CRIT_MEM: f32 = 96.0;
+/// The percentages at which the alerts start; the defaults can be changed in settings.txt.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Thresholds {
+    pub warn_cpu: f32,
+    pub warn_mem: f32,
+    pub crit_cpu: f32,
+    pub crit_mem: f32,
+}
+
+impl Default for Thresholds {
+    fn default() -> Self {
+        Self { warn_cpu: 90.0, warn_mem: 92.0, crit_cpu: 97.0, crit_mem: 96.0 }
+    }
+}
+
+impl Thresholds {
+    /// Applies `[warn_cpu, warn_mem, crit_cpu, crit_mem]` overrides. A value is used only if it is
+    /// between 1 and 100, and a warning must stay below its critical level; otherwise the
+    /// defaults for that CPU or memory pair are kept.
+    pub fn with_overrides(o: [Option<f32>; 4]) -> Self {
+        let d = Self::default();
+        let ok = |v: Option<f32>, fallback: f32| v.filter(|n| (1.0..=100.0).contains(n)).unwrap_or(fallback);
+        let (warn_cpu, crit_cpu) = (ok(o[0], d.warn_cpu), ok(o[2], d.crit_cpu));
+        let (warn_mem, crit_mem) = (ok(o[1], d.warn_mem), ok(o[3], d.crit_mem));
+        let pair = |warn, crit, dw, dc| if warn < crit { (warn, crit) } else { (dw, dc) };
+        let (warn_cpu, crit_cpu) = pair(warn_cpu, crit_cpu, d.warn_cpu, d.crit_cpu);
+        let (warn_mem, crit_mem) = pair(warn_mem, crit_mem, d.warn_mem, d.crit_mem);
+        Self { warn_cpu, warn_mem, crit_cpu, crit_mem }
+    }
+}
 /// Consecutive 1 s samples above threshold before beeping (ignores brief spikes).
 const SUSTAIN: u32 = 3;
 
 pub struct Alerter {
+    th: Thresholds,
     strikes: u32,
     last: Option<Instant>,
     pub muted: bool,
 }
 
 impl Alerter {
+    #[cfg(test)]
     pub fn new() -> Self {
-        Self { strikes: 0, last: None, muted: false }
+        Self::with_thresholds(Thresholds::default())
+    }
+
+    pub fn with_thresholds(th: Thresholds) -> Self {
+        Self { th, strikes: 0, last: None, muted: false }
     }
 
     /// Call once per sample. Plays a sound when an alert is due.
@@ -31,9 +63,10 @@ impl Alerter {
 
     /// Returns the alert level (1 = warning, 2 = critical) to play now, if any.
     fn decide(&mut self, cpu: f32, mem: f32, now: Instant) -> Option<u8> {
-        let level = if cpu >= CRIT_CPU || mem >= CRIT_MEM {
+        let th = self.th;
+        let level = if cpu >= th.crit_cpu || mem >= th.crit_mem {
             2
-        } else if cpu >= WARN_CPU || mem >= WARN_MEM {
+        } else if cpu >= th.warn_cpu || mem >= th.warn_mem {
             1
         } else {
             0
@@ -83,6 +116,24 @@ mod tests {
     /// Feed `n` identical one-second samples and return what each one decided.
     fn feed(a: &mut Alerter, cpu: f32, mem: f32, start: Instant, n: u64) -> Vec<Option<u8>> {
         (0..n).map(|i| a.decide(cpu, mem, start + Duration::from_secs(i))).collect()
+    }
+
+    #[test]
+    fn custom_thresholds_apply_and_bad_ones_are_ignored() {
+        let t = Thresholds::with_overrides([Some(80.0), None, Some(95.0), None]);
+        assert_eq!((t.warn_cpu, t.crit_cpu, t.warn_mem, t.crit_mem), (80.0, 95.0, 92.0, 96.0));
+        let mut a = Alerter::with_thresholds(t);
+        assert_eq!(feed(&mut a, 85.0, 0.0, Instant::now(), 3)[2], Some(1));
+        let d = Thresholds::default();
+        for bad in [
+            [Some(0.0), Some(f32::NAN), Some(150.0), Some(-3.0)], // out of range
+            [Some(99.0), Some(97.0), Some(97.0), Some(96.0)],     // warning not below critical
+        ] {
+            assert_eq!(Thresholds::with_overrides(bad), d, "{bad:?}");
+        }
+        // only the broken pair falls back
+        let t = Thresholds::with_overrides([Some(99.0), Some(70.0), Some(97.0), Some(90.0)]);
+        assert_eq!((t.warn_cpu, t.crit_cpu, t.warn_mem, t.crit_mem), (90.0, 97.0, 70.0, 90.0));
     }
 
     #[test]

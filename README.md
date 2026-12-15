@@ -59,7 +59,16 @@ A sound plays after three one-second readings in a row above a threshold.
 | Warning | 90% | 92% | 30 seconds |
 | Critical | 97% | 96% | 8 seconds |
 
-To change them, edit the constants at the top of `src/alert.rs` and rebuild.
+To change them, add lines to the settings file (see [Safety and privacy](#safety-and-privacy)) and restart hbeat:
+
+```
+warn_cpu=80
+crit_cpu=95
+warn_mem=85
+crit_mem=94
+```
+
+Each is a percentage from 1 to 100, and a warning level must stay below its critical level. Anything else is ignored and the default is used. hbeat keeps these lines when it saves the file.
 
 ## Requirements
 
