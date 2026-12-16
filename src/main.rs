@@ -137,7 +137,8 @@ impl App {
             expanded: self.expanded,
             ram_open: self.ram_open,
             alerts: self.saved.alerts,
-        };
+        }
+        .with_alerts_from(&path);
         if now != self.saved && now.save(&path).is_ok() {
             self.saved = now;
         }

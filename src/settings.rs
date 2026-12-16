@@ -101,6 +101,12 @@ impl Settings {
         fs::read_to_string(path).map(|t| Self::parse(&t)).unwrap_or_default()
     }
 
+    /// The alert levels are only ever edited by hand, possibly while hbeat is running, so
+    /// take them from the file as it is now instead of overwriting them with what was loaded.
+    pub fn with_alerts_from(self, path: &Path) -> Self {
+        Self { alerts: Self::load(path).alerts, ..self }
+    }
+
     /// Write via a temporary file so a crash cannot leave a half-written one.
     pub fn save(self, path: &Path) -> io::Result<()> {
         if let Some(dir) = path.parent() {
@@ -180,6 +186,19 @@ mod tests {
         let s = Settings { pos: Some((10.0, 20.0)), muted: true, view: View::Pill, ..Settings::default() };
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path), s);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn lines_typed_while_running_survive_the_next_save() {
+        let dir = std::env::temp_dir().join(format!("hbeat-edit-{}", std::process::id()));
+        let path = dir.join("settings.txt");
+        let running = Settings::default();
+        running.save(&path).unwrap();
+        fs::write(&path, running.to_text() + "warn_cpu=80\n").unwrap(); // typed by the user
+        Settings { muted: true, ..running }.with_alerts_from(&path).save(&path).unwrap();
+        let after = Settings::load(&path);
+        assert_eq!((after.muted, after.alerts[0]), (true, Some(80.0)));
         fs::remove_dir_all(dir).unwrap();
     }
 
