@@ -460,7 +460,26 @@ fn key_action(state: ElementState, key: &Key) -> Option<KeyAction> {
     }
 }
 
+/// Append panics to panic.log beside the settings (local only): the release binary is stripped
+/// and aborts, so a macOS crash report alone does not say what went wrong.
+fn log_panics() {
+    let Some(path) = settings::default_path().map(|p| p.with_file_name("panic.log")) else { return };
+    std::panic::set_hook(Box::new(move |info| append_panic(&path, &info.to_string())));
+}
+
+fn append_panic(path: &std::path::Path, what: &str) {
+    use std::io::Write;
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{at} v{} {what}", env!("CARGO_PKG_VERSION"));
+    }
+}
+
 fn main() {
+    log_panics();
     let mut b = EventLoop::builder();
     // Menu-bar-less agent app: no Dock icon, no app switcher entry.
     b.with_activation_policy(ActivationPolicy::Accessory);
@@ -482,6 +501,18 @@ mod key_tests {
         for (x, y) in [(40.0, 515.0), (240.0, 515.0), (140.0, 490.0), (140.0, 535.0)] {
             assert!(!on_login_box(x, y), "{x},{y}");
         }
+    }
+
+    #[test]
+    fn crashes_are_appended_to_the_log() {
+        let dir = std::env::temp_dir().join(format!("hbeat-panic-{}", std::process::id()));
+        let path = dir.join("panic.log");
+        append_panic(&path, "first");
+        append_panic(&path, "second");
+        let log = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(log.lines().count(), 2);
+        assert!(log.contains("first") && log.ends_with("second\n"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

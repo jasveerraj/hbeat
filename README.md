@@ -125,6 +125,7 @@ about 1.1 MB. Your numbers will differ.
   window position, mute setting, whether it was a card, pill or icon, and which sections were open. Delete it to reset them.
 - If you tick **Open at login**, it also writes `~/Library/LaunchAgents/com.hbeat.widget.plist`; unticking removes it.
 - It does not stop processes or change system settings.
+- If hbeat ever crashes, the reason is appended to `panic.log` in the same folder (local only; nothing is sent).
 - To play alerts it runs the macOS `afplay` command with a built-in system sound.
 
 ## Known limits
