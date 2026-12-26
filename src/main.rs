@@ -473,6 +473,10 @@ fn append_panic(path: &std::path::Path, what: &str) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
+    // A crash loop must not fill the disk: past 64 KB, start the log again.
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > 64 * 1024) {
+        let _ = std::fs::remove_file(path);
+    }
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(f, "{at} v{} {what}", env!("CARGO_PKG_VERSION"));
     }
@@ -512,6 +516,11 @@ mod key_tests {
         let log = std::fs::read_to_string(&path).unwrap();
         assert_eq!(log.lines().count(), 2);
         assert!(log.contains("first") && log.ends_with("second\n"));
+        append_panic(&path, &"x".repeat(70_000));
+        append_panic(&path, "after");
+        let log = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(log.lines().count(), 1, "an oversized log starts again");
+        assert!(log.ends_with("after\n"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
