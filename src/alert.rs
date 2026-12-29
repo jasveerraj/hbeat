@@ -80,7 +80,7 @@ impl Alerter {
             return None;
         }
         let cooldown = Duration::from_secs(if level == 2 { 8 } else { 30 });
-        if self.last.map_or(true, |t| now.duration_since(t) >= cooldown) {
+        if self.last.is_none_or(|t| now.duration_since(t) >= cooldown) {
             self.last = Some(now);
             return Some(level);
         }

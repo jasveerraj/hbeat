@@ -187,7 +187,7 @@ impl Renderer {
     }
 
     pub fn render(&mut self, st: &Sampler, w: u32, h: u32, scale: f32, compact: bool, expanded: bool, icon: bool, ram_open: bool, animating: bool, out: &mut [u32]) {
-        if self.pix.as_ref().map_or(true, |p| p.width() != w || p.height() != h) {
+        if self.pix.as_ref().is_none_or(|p| p.width() != w || p.height() != h) {
             self.pix = Pixmap::new(w, h);
         }
         let Some(pix) = self.pix.as_mut() else { return };
