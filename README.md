@@ -4,7 +4,7 @@
 
 A tiny floating macOS widget that shows CPU and memory usage, written in Rust.
 
-> **Preview (v0.1.4).** It works on the author's Mac, but its automated tests cover only parts of it,
+> **Preview (v0.1.5).** It works on the author's Mac, but its automated tests cover only parts of it,
 > it is not notarized by Apple, and it has had limited testing. See [Known limits](#known-limits).
 
 <p>
@@ -29,7 +29,7 @@ A tiny floating macOS widget that shows CPU and memory usage, written in Rust.
 - **Colours:** green at low load, amber at medium, red at high.
 - **Sound alerts** when CPU or memory stays very high.
 
-- **Open at login:** off by default. The tick box appears only when hbeat runs from an installed app. Not in the v0.1.4 download yet.
+- **Open at login:** off by default. The tick box appears only when hbeat runs from an installed app.
 
 Values refresh every second. The process lists refresh every three seconds.
 
