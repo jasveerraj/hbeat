@@ -40,6 +40,8 @@ const TOGGLE_Y: (f64, f64) = (204.0, 234.0);
 const COMPACT: (f64, f64) = (196.0, 44.0);
 
 struct App {
+    /// Command or Control is held: a shortcut meant for the system, not for us.
+    command: bool,
     window: Option<Rc<Window>>,
     surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
     ctx: Option<softbuffer::Context<Rc<Window>>>,
@@ -79,6 +81,7 @@ impl App {
     fn new() -> Self {
         let saved = settings::default_path().map(|p| Settings::load(&p)).unwrap_or_default();
         let mut app = Self {
+            command: false,
             saved,
             moved: false,
             raised: None,
@@ -358,7 +361,8 @@ impl ApplicationHandler for App {
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::Moved(_) => self.moved = true,
             WindowEvent::RedrawRequested => self.draw(),
-            WindowEvent::KeyboardInput { event, .. } => match key_action(event.state, &event.logical_key) {
+            WindowEvent::ModifiersChanged(m) => self.command = m.state().super_key() || m.state().control_key(),
+            WindowEvent::KeyboardInput { event, .. } => match key_action(event.state, &event.logical_key, self.command) {
                 Some(KeyAction::Mute) => {
                     self.alerter.muted = !self.alerter.muted;
                     self.sampler.muted = self.alerter.muted;
@@ -444,8 +448,12 @@ impl ApplicationHandler for App {
 enum KeyAction { Mute, TestAlert, Quit }
 
 /// What a key does. Only presses count (not releases), and letters work with Caps Lock or Shift too.
-fn key_action(state: ElementState, key: &Key) -> Option<KeyAction> {
+fn key_action(state: ElementState, key: &Key, command: bool) -> Option<KeyAction> {
     if state != ElementState::Pressed {
+        return None;
+    }
+    // Cmd+M is minimise, not mute. Only Cmd/Ctrl+Q keeps its usual meaning.
+    if command && !matches!(key, Key::Character(c) if c.eq_ignore_ascii_case("q")) {
         return None;
     }
     match key {
@@ -526,19 +534,27 @@ mod key_tests {
 
     #[test]
     fn keys_fire_on_press_only() {
-        assert_eq!(key_action(ElementState::Pressed, &ch("q")), Some(KeyAction::Quit));
-        assert_eq!(key_action(ElementState::Released, &ch("q")), None);
-        assert_eq!(key_action(ElementState::Released, &Key::Named(NamedKey::Escape)), None);
-        assert_eq!(key_action(ElementState::Released, &ch("m")), None);
+        assert_eq!(key_action(ElementState::Pressed, &ch("q"), false), Some(KeyAction::Quit));
+        assert_eq!(key_action(ElementState::Released, &ch("q"), false), None);
+        assert_eq!(key_action(ElementState::Released, &Key::Named(NamedKey::Escape), false), None);
+        assert_eq!(key_action(ElementState::Released, &ch("m"), false), None);
+    }
+
+    #[test]
+    fn system_shortcuts_are_not_ours() {
+        for k in ["m", "t", "M"] {
+            assert_eq!(key_action(ElementState::Pressed, &ch(k), true), None, "Cmd/Ctrl+{k}");
+        }
+        assert_eq!(key_action(ElementState::Pressed, &ch("q"), true), Some(KeyAction::Quit));
     }
 
     #[test]
     fn keys_ignore_caps_lock_and_shift() {
         for (k, want) in [("m", KeyAction::Mute), ("M", KeyAction::Mute), ("t", KeyAction::TestAlert), ("T", KeyAction::TestAlert), ("q", KeyAction::Quit), ("Q", KeyAction::Quit)] {
-            assert_eq!(key_action(ElementState::Pressed, &ch(k)), Some(want), "{k}");
+            assert_eq!(key_action(ElementState::Pressed, &ch(k), false), Some(want), "{k}");
         }
-        assert_eq!(key_action(ElementState::Pressed, &Key::Named(NamedKey::Escape)), Some(KeyAction::Quit));
-        assert_eq!(key_action(ElementState::Pressed, &ch("x")), None);
-        assert_eq!(key_action(ElementState::Pressed, &Key::Named(NamedKey::Enter)), None);
+        assert_eq!(key_action(ElementState::Pressed, &Key::Named(NamedKey::Escape), false), Some(KeyAction::Quit));
+        assert_eq!(key_action(ElementState::Pressed, &ch("x"), false), None);
+        assert_eq!(key_action(ElementState::Pressed, &Key::Named(NamedKey::Enter), false), None);
     }
 }

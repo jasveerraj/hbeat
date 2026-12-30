@@ -48,7 +48,7 @@ Values refresh every second. The process lists refresh every three seconds.
 | `t` | Play a test alert |
 | Right-click, `q` or `Esc` | Quit |
 
-Click the widget first so that it receives key presses. The letter keys also work with Caps Lock on.
+Click the widget first so that it receives key presses. The letter keys also work with Caps Lock on, and are ignored while Cmd or Ctrl is held (so Cmd+M does not mute), except Cmd/Ctrl+Q, which quits.
 
 ## Alerts
 
