@@ -170,7 +170,7 @@ impl Sampler {
                 }
             }
             let mut mem: Vec<_> = by_name.into_iter().map(|(n, (b, c))| (n.into_owned(), b, c)).collect();
-            mem.sort_unstable_by(|a, b| b.1.cmp(&a.1));
+            mem.sort_unstable_by_key(|m| std::cmp::Reverse(m.1));
             mem.truncate(4);
             self.top_mem = mem;
             self.top3 = top
