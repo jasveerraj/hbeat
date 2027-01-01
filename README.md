@@ -113,8 +113,8 @@ The script also needs `python3`.
 
 ## Resource use
 
-Measured once for v0.1.1 on an Apple M1, in card view over 60 seconds: about **33 MB** memory
-footprint and **1.6%** of one CPU core. The program file is under 1 MB and the disk image is
+Measured once for v0.1.5 on an Apple M1, in card view over 60 seconds: about **30 MB** memory
+footprint and **1.3%** of one CPU core. The program file is under 1 MB and the disk image is
 about 1.1 MB. Your numbers will differ.
 
 ## Safety and privacy
